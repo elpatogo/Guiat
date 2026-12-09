@@ -476,597 +476,1129 @@
     <div id="modalInner"></div>
   </div>
 </div>
-
 <script>
-/* =========================================================
-   CONTADOR DE VISITAS CON ACTUALIZACIÓN REAL + RESPALDO
-========================================================= */
-(function initVisitCounter() {
+// Contador de visitas reales arriba (con respaldo automático y actualización)
+(function initVisitCounter(){
   const NAMESPACE = 'elpatogo_guia_compras';
   const KEY = 'visitas_reales_elpatogo';
   const CACHE_KEY = 'elpatogo_visitas_cache';
-  const SESSION_PING_KEY = 'elpatogo_visita_sumada_sesion';
+  const SESSION_KEY = 'elpatogo_visita_registrada';
   const el = document.getElementById('valorVisitasReal');
-  if (!el) return;
+  if(!el) return;
 
-  const paintCount = (num) => {
-    if (typeof num === 'number' && !Number.isNaN(num) && num >= 0) {
-      localStorage.setItem(CACHE_KEY, String(num));
-      el.textContent = num.toLocaleString('es-AR') + ' visitas';
+  const paint = (n) => {
+    if(typeof n === 'number' && !Number.isNaN(n) && n >= 0){
+      localStorage.setItem(CACHE_KEY, String(n));
+      el.textContent = n.toLocaleString('es-AR') + ' visitas';
       return true;
     }
     return false;
   };
 
-  async function fetchFromCounterApi(increment) {
-    const endpoint = increment ? 'up' : '';
-    const url = 'https://api.counterapi.dev/v1/' +
-      encodeURIComponent(NAMESPACE) + '/' +
-      encodeURIComponent(KEY) + (endpoint ? '/' + endpoint : '');
-    const res = await fetch(url, { cache: 'no-store' });
-    if (!res.ok) throw new Error('CounterAPI no disponible');
-    const data = await res.json();
-    return typeof data.count === 'number' ? data.count : data.value;
-  }
-
-  async function fetchFromCountApiFallback(increment) {
-    const action = increment ? 'hit' : 'get';
-    const url = 'https://api.countapi.xyz/' + action + '/' +
-      encodeURIComponent(NAMESPACE) + '/' + encodeURIComponent(KEY);
-    const res = await fetch(url, { cache: 'no-store' });
-    if (!res.ok) throw new Error('CountAPI no disponible');
-    const data = await res.json();
-    return typeof data.value === 'number' ? data.value : null;
-  }
-
-  async function refreshVisits(forceIncrement = false) {
+  async function run(){
     const cached = Number(localStorage.getItem(CACHE_KEY) || '0');
-    if (cached > 0) paintCount(cached);
+    if(cached > 0) paint(cached);
 
-    const alreadyCountedInTab = sessionStorage.getItem(SESSION_PING_KEY) === '1';
-    const shouldIncrement = forceIncrement || !alreadyCountedInTab;
+    const yaSumo = sessionStorage.getItem(SESSION_KEY) === '1';
 
-    try {
-      const val = await fetchFromCounterApi(shouldIncrement);
-      if (paintCount(val)) {
-        if (shouldIncrement) sessionStorage.setItem(SESSION_PING_KEY, '1');
-        return;
+    try{
+      const url1 = 'https://api.counterapi.dev/v1/' + encodeURIComponent(NAMESPACE) + '/' + encodeURIComponent(KEY) + (!yaSumo ? '/up' : '');
+      const res1 = await fetch(url1, { cache: 'no-store' });
+      if(res1.ok){
+        const data1 = await res1.json();
+        const total1 = typeof data1.count === 'number' ? data1.count : data1.value;
+        if(paint(total1)){
+          sessionStorage.setItem(SESSION_KEY, '1');
+          return;
+        }
       }
-    } catch (_) {}
+    }catch(_){}
 
-    try {
-      const fallbackVal = await fetchFromCountApiFallback(shouldIncrement);
-      if (paintCount(fallbackVal)) {
-        if (shouldIncrement) sessionStorage.setItem(SESSION_PING_KEY, '1');
-        return;
+    try{
+      const action = !yaSumo ? 'hit' : 'get';
+      const url2 = 'https://api.countapi.xyz/' + action + '/' + encodeURIComponent(NAMESPACE) + '/' + encodeURIComponent(KEY);
+      const res2 = await fetch(url2, { cache: 'no-store' });
+      if(res2.ok){
+        const data2 = await res2.json();
+        if(paint(data2.value)){
+          sessionStorage.setItem(SESSION_KEY, '1');
+          return;
+        }
       }
-    } catch (_) {}
+    }catch(_){}
 
-    if (cached <= 0) {
-      const localFallback = Number(localStorage.getItem('elpatogo_visitas_local') || '1');
-      const nextLocal = shouldIncrement ? localFallback + 1 : localFallback;
-      localStorage.setItem('elpatogo_visitas_local', String(nextLocal));
-      sessionStorage.setItem(SESSION_PING_KEY, '1');
-      paintCount(nextLocal);
+    if(cached <= 0){
+      el.textContent = 'Visitas';
     }
   }
-
-  refreshVisits(false);
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      refreshVisits(false);
-    }
-  });
+  run();
 })();
 
-/* =========================================================
-   DATOS Y SLIDER DE MÁS PRODUCTOS DEL MISMO NEGOCIO
-========================================================= */
-const SOURCE = 'propagandas.html';
-const $ = (s) => document.querySelector(s);
-let ads = [], activeLocation = '';
+const SOURCE='propagandas.html',WA_PHONE='';
+const $=s=>document.querySelector(s);
+let ads=[],activeLocation='';
+let sectionObserver=null;
 
-const fallback = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360"><rect width="100%" height="100%" fill="#18223a"/><text x="50%" y="50%" fill="#aab3ca" font-size="24" text-anchor="middle">Imagen no disponible</text></svg>'
-);
+const fallback='data:image/svg+xml;charset=UTF-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360"><rect width="100%" height="100%" fill="#18223a"/><text x="50%" y="50%" fill="#aab3ca" font-size="25" text-anchor="middle">Imagen no disponible</text></svg>');
 
-function parse(doc) {
-  return [...doc.querySelectorAll('.ad-item')].map((e, i) => ({
-    title: e.dataset.title || 'Anuncio',
-    category: e.dataset.category || 'Otros',
-    type: (e.dataset.type || '').toLowerCase(),
-    keywords: e.dataset.keywords || '',
-    description: e.dataset.description || '',
-    image: e.dataset.image || e.querySelector('img')?.getAttribute('src') || '',
-    images: (e.dataset.images || '').split('|').filter(Boolean),
-    featured: e.dataset.featured === 'true',
-    recommended: e.dataset.recommended === 'true',
-    showAtStart: (e.dataset.inicio || '').toLowerCase().trim() !== 'no',
-    locality: e.dataset.locality || '',
-    neighborhood: e.dataset.neighborhood || e.dataset.barrio || '',
-    whatsapp: e.dataset.whatsapp || '',
-    facebook: e.dataset.facebook || '',
-    instagram: e.dataset.instagram || '',
-    tiktok: e.dataset.tiktok || '',
-    youtube: e.dataset.youtube || '',
-    website: e.dataset.website || '',
-    address: e.dataset.address || '',
-    price: e.dataset.price || e.dataset.precio || '',
-    stock: e.dataset.stock || '',
-    provider: e.dataset.provider || e.dataset.proveedor || e.dataset.store || e.dataset.tienda || '',
-    id: e.dataset.id || i
-  }));
+function parse(doc){
+  return [...doc.querySelectorAll('.ad-item')].map((e,i)=>{
+    const inicioAttr=(e.dataset.inicio||'').toLowerCase().trim();
+    const showAtStart = inicioAttr ? inicioAttr !== 'no' : true;
+    return {
+      title:e.dataset.title||'Anuncio',
+      category:e.dataset.category||'Otros',
+      type:(e.dataset.type||'').toLowerCase(),
+      keywords:e.dataset.keywords||'',
+      description:e.dataset.description||'',
+      image:e.dataset.image||e.querySelector('img')?.getAttribute('src')||'',
+      images:(e.dataset.images||'').split('|').filter(Boolean),
+      link:e.dataset.link||'#',
+      featured:e.dataset.featured==='true',
+      recommended:e.dataset.recommended==='true',
+      showAtStart,
+      locality:e.dataset.locality||'',
+      neighborhood:e.dataset.neighborhood||e.dataset.barrio||'',
+      whatsapp:e.dataset.whatsapp||'',
+      whatsappQuery:e.dataset.whatsappQuery||e.dataset.whatsappconsulta||e.dataset.whatsapp||'',
+      whatsappBuy:e.dataset.whatsappBuy||e.dataset.whatsappcompras||e.dataset.whatsapp||'',
+      facebook:e.dataset.facebook||'',
+      instagram:e.dataset.instagram||'',
+      tiktok:e.dataset.tiktok||'',
+      youtube:e.dataset.youtube||'',
+      website:e.dataset.website||'',
+      address:e.dataset.address||'',
+      maps:e.dataset.maps||e.dataset.googleMaps||e.dataset.googlemaps||'',
+      mercadolibre:e.dataset.mercadolibre||e.dataset.mercadoLibre||e.dataset.mercadolibreUrl||e.dataset.ml||'',
+      price:e.dataset.price||e.dataset.precio||'',
+      stock:e.dataset.stock||'',
+      colors:(e.dataset.colors||e.dataset.colores||'').split('|').map(c=>c.trim()).filter(Boolean),
+      provider:e.dataset.provider||e.dataset.proveedor||e.dataset.store||e.dataset.tienda||'',
+      id:e.dataset.id||i
+    };
+  });
 }
 
-function norm(txt) {
-  return (txt || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+function getColorHex(name){
+  const n=name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  if(n.startsWith('#')) return name;
+  const map={
+    negro:'#18181b',blanco:'#ffffff',rojo:'#ef4444',azul:'#3b82f6',celeste:'#38bdf8',
+    verde:'#22c55e',amarillo:'#eab308',naranja:'#f97316',rosa:'#ec4899',violeta:'#a855f7',
+    morado:'#7e22ce',gris:'#9ca3af',marron:'#92400e',beige:'#e7d8c9',dorado:'#d4af37',plateado:'#cbd5e1'
+  };
+  for(const k in map){ if(n.includes(k)) return map[k]; }
+  return '#35e7ff';
 }
 
-function getStoreMatches(a) {
-  const pName = norm(a.provider);
-  const pWa = (a.whatsapp || '').replace(/[^0-9]/g, '');
-  const pFb = norm(a.facebook);
-  const pIg = norm(a.instagram);
-  const pWeb = norm(a.website);
+function normalizeStoreName(txt){
+  return (txt||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+}
 
-  return ads.filter((item) => {
-    if (String(item.id) === String(a.id)) return false;
-    const iName = norm(item.provider);
-    const iWa = (item.whatsapp || '').replace(/[^0-9]/g, '');
-    const iFb = norm(item.facebook);
-    const iIg = norm(item.instagram);
-    const iWeb = norm(item.website);
+function getStoreMatches(a){
+  const pName=normalizeStoreName(a.provider);
+  const pWa=(a.whatsappQuery||a.whatsappBuy||a.whatsapp||'').replace(/[^0-9]/g,'');
+  const pFb=(a.facebook||'').trim().toLowerCase().replace(/\/$/,'');
+  const pIg=(a.instagram||'').trim().toLowerCase().replace(/\/$/,'');
+  const pWeb=(a.website||'').trim().toLowerCase().replace(/\/$/,'');
 
-    if (pName && iName && pName === iName) return true;
-    if (pWa && iWa && pWa === iWa) return true;
-    if (pFb && iFb && pFb === iFb) return true;
-    if (pIg && iIg && pIg === iIg) return true;
-    if (pWeb && iWeb && pWeb === iWeb) return true;
+  return ads.filter(item=>{
+    if(String(item.id)===String(a.id) || !isProduct(item)) return false;
+
+    const iName=normalizeStoreName(item.provider);
+    const iWa=(item.whatsappQuery||item.whatsappBuy||item.whatsapp||'').replace(/[^0-9]/g,'');
+    const iFb=(item.facebook||'').trim().toLowerCase().replace(/\/$/,'');
+    const iIg=(item.instagram||'').trim().toLowerCase().replace(/\/$/,'');
+    const iWeb=(item.website||'').trim().toLowerCase().replace(/\/$/,'');
+
+    if(pName && iName && pName===iName) return true;
+    if(pWa && iWa && pWa===iWa) return true;
+    if(pFb && iFb && pFb===iFb) return true;
+    if(pIg && iIg && pIg===iIg) return true;
+    if(pWeb && iWeb && pWeb===iWeb) return true;
     return false;
   });
 }
 
-function makeRelatedMiniCard(item) {
-  const card = document.createElement('article');
-  card.className = 'mp-mini-card';
-  card.tabIndex = 0;
+function makeRelatedMiniCard(a){
+  const card=document.createElement('article');
+  card.className='mp-mini-card';
+  card.tabIndex=0;
+  card.setAttribute('role','button');
+  card.setAttribute('aria-label','Ver '+a.title);
 
-  const im = document.createElement('img');
-  im.src = item.image || fallback;
-  im.alt = item.title;
-  im.loading = 'lazy';
-  im.onerror = () => { im.onerror = null; im.src = fallback; };
+  const im=document.createElement('img');
+  im.src=a.image||fallback;
+  im.alt=a.title;
+  im.loading='lazy';
+  im.decoding='async';
+  im.onerror=()=>{im.onerror=null;im.src=fallback;};
 
-  const name = document.createElement('span');
-  name.className = 'mp-mini-name';
-  name.textContent = item.title || 'Producto';
+  const name=document.createElement('span');
+  name.className='mp-mini-name';
+  name.textContent=a.title||'Producto';
 
-  card.append(im, name);
+  card.append(im,name);
 
-  if (item.price) {
-    const pr = document.createElement('span');
-    pr.className = 'mp-mini-price';
-    pr.textContent = item.price;
+  if(a.price){
+    const pr=document.createElement('span');
+    pr.className='mp-mini-price';
+    pr.textContent=a.price;
     card.append(pr);
   }
 
-  card.onclick = () => openAd(item);
-  card.onkeydown = (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      openAd(item);
-    }
+  card.onclick=()=>openAd(a);
+  card.onkeydown=e=>{
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();openAd(a);}
   };
   return card;
 }
 
-function appendRelatedProducts(a, inner) {
-  const related = getStoreMatches(a);
-  if (!related.length) return;
+function appendRelatedProducts(a, inner){
+  const related=getStoreMatches(a);
+  if(!related.length) return;
 
-  const wrap = document.createElement('section');
-  wrap.className = 'mp-related-wrap';
+  const wrap=document.createElement('section');
+  wrap.className='mp-related-wrap';
 
-  const head = document.createElement('div');
-  head.className = 'mp-related-head';
+  const head=document.createElement('div');
+  head.className='mp-related-head';
 
-  const title = document.createElement('h3');
-  title.textContent = 'Más productos de ' + (a.provider || a.title || 'este negocio') + ' (' + related.length + ')';
+  const title=document.createElement('h3');
+  title.textContent='Más productos de '+(a.provider || 'este negocio')+' ('+related.length+')';
 
-  const nav = document.createElement('div');
-  nav.className = 'nav';
-  const prev = document.createElement('button');
-  const next = document.createElement('button');
-  prev.type = next.type = 'button';
-  prev.textContent = '‹';
-  next.textContent = '›';
+  const nav=document.createElement('div');
+  nav.className='nav';
+  const prev=document.createElement('button'), next=document.createElement('button');
+  prev.type=next.type='button';
+  prev.textContent='‹';
+  next.textContent='›';
+  prev.setAttribute('aria-label','Anterior');
+  next.setAttribute('aria-label','Siguiente');
 
-  const rail = document.createElement('div');
-  rail.className = 'mp-related-rail';
+  const rail=document.createElement('div');
+  rail.className='mp-related-rail';
 
-  prev.onclick = () => rail.scrollBy({ left: -220, behavior: 'smooth' });
-  next.onclick = () => rail.scrollBy({ left: 220, behavior: 'smooth' });
+  prev.onclick=()=>rail.scrollBy({left:-220,behavior:'smooth'});
+  next.onclick=()=>rail.scrollBy({left:220,behavior:'smooth'});
 
-  nav.append(prev, next);
-  head.append(title, nav);
-  related.forEach((item) => rail.append(makeRelatedMiniCard(item)));
-  wrap.append(head, rail);
+  nav.append(prev,next);
+  head.append(title,nav);
+
+  related.forEach(item=>rail.append(makeRelatedMiniCard(item)));
+  wrap.append(head,rail);
   inner.append(wrap);
 }
 
-function waUrl(phone, msg) {
-  const n = (phone || '').replace(/[^0-9]/g, '');
-  return n ? 'https://wa.me/' + n + '?text=' + encodeURIComponent(msg) : '';
+function waUrl(phone,message){
+  const n=(phone||'').replace(/[^0-9]/g,'');
+  return n ? 'https://wa.me/'+n+'?text='+encodeURIComponent(message) : '';
 }
 
-function openAd(a) {
-  const modal = $('#modal'), inner = $('#modalInner');
-  modal.classList.add('fullscreen-product');
-  inner.replaceChildren();
+function getStockLabel(a){
+  const stockNum=parseInt(a.stock,10);
+  if(a.stock==='0' || /sin stock|agotado/i.test(a.stock)){
+    return { cls:'out', text:'● Sin stock' };
+  } else if(!isNaN(stockNum) && stockNum>0){
+    return { cls: stockNum<=3 ? 'low' : '', text:'● Stock disponible: '+stockNum+' u.' };
+  } else if(a.stock){
+    return { cls:'', text:'● Stock: '+a.stock };
+  }
+  return { cls:'', text:'● Disponible (consultar stock)' };
+}
 
-  const layout = document.createElement('div');
-  layout.className = 'mp-layout';
+function buildImageSliderWithOverlay(a){
+  const media=document.createElement('div');
+  media.className='mp-media';
 
-  const imgs = [...new Set([a.image, ...a.images].filter(Boolean))];
-  const media = document.createElement('div');
-  media.className = 'mp-media';
+  const allImgs=[a.image, ...a.images].filter(Boolean);
+  const uniqueImgs=[...new Set(allImgs)];
+  const slidesSrc=uniqueImgs.length ? uniqueImgs : [fallback];
 
-  const head = document.createElement('div');
-  head.className = 'mp-hero-head';
-  const lbl = document.createElement('span');
-  lbl.textContent = imgs.length > 1 ? 'GALERÍA (' + imgs.length + ')' : 'DESTACADO';
-  const nav = document.createElement('div');
-  nav.className = 'mp-hero-nav';
-  const prev = document.createElement('button'), next = document.createElement('button');
-  prev.textContent = '‹'; next.textContent = '›';
-  nav.append(prev, next);
-  head.append(lbl, nav);
+  const head=document.createElement('div');
+  head.className='mp-hero-head';
+  const lbl=document.createElement('span');
+  lbl.textContent=slidesSrc.length>1 ? 'SLIDER ('+slidesSrc.length+')' : 'DESTACADO';
+  const nav=document.createElement('div');
+  nav.className='mp-hero-nav';
+  const prev=document.createElement('button');
+  const next=document.createElement('button');
+  prev.type=next.type='button';
+  prev.textContent='‹';
+  next.textContent='›';
+  nav.append(prev,next);
+  head.append(lbl,nav);
+  media.append(head);
 
-  const slider = document.createElement('div');
-  slider.className = 'mp-slider';
-  (imgs.length ? imgs : [fallback]).forEach((src) => {
-    const slide = document.createElement('article');
-    slide.className = 'mp-slide';
-    const img = document.createElement('img');
-    img.className = 'mp-slide-bg';
-    img.src = src;
-    img.alt = a.title;
-    img.onerror = () => { img.onerror = null; img.src = fallback; };
+  const slider=document.createElement('div');
+  slider.className='mp-slider';
+
+  const loopList=slidesSrc.length===1 ? [slidesSrc[0], slidesSrc[0]] : slidesSrc;
+  const slideEls=[];
+  loopList.forEach((src,idx)=>{
+    const slide=document.createElement('article');
+    slide.className='mp-slide';
+
+    const img=document.createElement('img');
+    img.className='mp-slide-bg';
+    img.src=src;
+    img.alt=a.title+' ('+((idx%slidesSrc.length)+1)+')';
+    img.onerror=()=>{img.onerror=null;img.src=fallback;};
     slide.append(img);
+
     slider.append(slide);
+    slideEls.push(slide);
   });
-  prev.onclick = () => slider.scrollBy({ left: -460, behavior: 'smooth' });
-  next.onclick = () => slider.scrollBy({ left: 460, behavior: 'smooth' });
-  media.append(head, slider);
 
-  const info = document.createElement('div');
-  info.className = 'mp-info';
+  media.append(slider);
 
-  const badge = document.createElement('div');
-  badge.className = 'mp-provider-badge';
-  badge.textContent = [a.provider || a.category, a.locality].filter(Boolean).join(' · ');
-  info.append(badge);
-
-  if (a.price) {
-    const pr = document.createElement('div');
-    pr.className = 'mp-price';
-    pr.textContent = a.price;
-    info.append(pr);
+  let thumbs=[];
+  if(slidesSrc.length>1){
+    const thumbsWrap=document.createElement('div');
+    thumbsWrap.className='mp-thumbs';
+    slidesSrc.forEach((src,idx)=>{
+      const t=document.createElement('img');
+      t.src=src;
+      t.alt='';
+      if(idx===0) t.className='active';
+      t.onclick=()=>{
+        const targetLeft=slideEls[idx] ? slideEls[idx].offsetLeft - slider.offsetLeft : idx*slider.clientWidth;
+        slider.scrollTo({left:targetLeft,behavior:'smooth'});
+        thumbs.forEach(x=>x.classList.remove('active'));
+        t.classList.add('active');
+      };
+      t.onerror=()=>t.remove();
+      thumbsWrap.append(t);
+      thumbs.push(t);
+    });
+    media.append(thumbsWrap);
   }
 
-  const title = document.createElement('h2');
-  title.className = 'mp-title';
-  title.textContent = a.title;
-  info.append(title);
+  prev.onclick=()=>slider.scrollBy({left:-500,behavior:'smooth'});
+  next.onclick=()=>slider.scrollBy({left:500,behavior:'smooth'});
 
-  const descBlock = document.createElement('div');
-  descBlock.className = 'mp-block';
-  const dTitle = document.createElement('div');
-  dTitle.className = 'mp-block-title';
-  dTitle.textContent = 'Descripción';
-  const dText = document.createElement('p');
-  dText.className = 'mp-desc';
-  dText.textContent = a.description || 'Consultá por más información.';
-  descBlock.append(dTitle, dText);
+  startInfiniteLoop(slider, .55);
+
+  slider.addEventListener('scroll',()=>{
+    if(!thumbs.length) return;
+    const baseWidth=slider.scrollWidth / 2;
+    const pos=baseWidth>0 ? (slider.scrollLeft % baseWidth) : slider.scrollLeft;
+    const idx=Math.min(thumbs.length-1, Math.max(0, Math.round(pos / Math.max(1, baseWidth / thumbs.length))));
+    thumbs.forEach((t,i)=>t.classList.toggle('active', i===idx));
+  },{passive:true});
+
+  return media;
+}
+
+function makeSocialBarLogoBtn({label, url, cls, iconSlug, iconColor, mark, emoji}){
+  if(!url || url==='#') return null;
+  const link=document.createElement('a');
+  link.href=url;
+  link.target='_blank';
+  link.rel='noopener noreferrer';
+  link.className='futuristic-logo-btn '+cls;
+  link.title=label;
+  link.setAttribute('aria-label',label);
+
+  const wrap=document.createElement('span');
+  wrap.className='futuristic-logo-icon-wrap';
+
+  if(iconSlug){
+    const img=document.createElement('img');
+    img.src='https://cdn.simpleicons.org/'+iconSlug+'/'+iconColor;
+    img.alt=label;
+    img.loading='lazy';
+    img.onerror=()=>{img.style.display='none';};
+    wrap.append(img);
+  }else{
+    const em=document.createElement('span');
+    em.className='futuristic-logo-emoji';
+    em.textContent=emoji||'🌐';
+    wrap.append(em);
+  }
+
+  if(mark){
+    const badge=document.createElement('span');
+    badge.className='futuristic-logo-mark';
+    badge.textContent=mark;
+    wrap.append(badge);
+  }
+
+  const txt=document.createElement('span');
+  txt.textContent=label;
+
+  link.append(wrap, txt);
+  return link;
+}
+
+function addCardButtonsAndSocialBar(logosContainer, a){
+  const queryPhone=a.whatsappQuery||a.whatsapp||WA_PHONE;
+  const buyPhone=a.whatsappBuy||a.whatsapp||WA_PHONE;
+
+  const askLink=makeSocialBarLogoBtn({
+    label:'WhatsApp',
+    url:waUrl(queryPhone,'Hola, quisiera consultar por: '+a.title),
+    cls:'logo-wa-ask',
+    iconSlug:'whatsapp',
+    iconColor:'25D366',
+    mark:'?'
+  });
+  const buyLink=makeSocialBarLogoBtn({
+    label:'Compras',
+    url:waUrl(buyPhone,'Hola, quiero comprar: '+a.title),
+    cls:'logo-wa-buy',
+    iconSlug:'whatsapp',
+    iconColor:'25D366',
+    mark:'🛒'
+  });
+
+  let mapUrl=a.maps;
+  if(!mapUrl){
+    const place=[a.address,a.neighborhood,a.locality].filter(Boolean).join(', ');
+    if(place) mapUrl='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(place);
+  }
+  const mapLink=makeSocialBarLogoBtn({
+    label:'Maps',
+    url:mapUrl,
+    cls:'logo-maps',
+    iconSlug:'googlemaps',
+    iconColor:'4285F4'
+  });
+
+  const mlLink=makeSocialBarLogoBtn({
+    label:'M. Libre',
+    url:a.mercadolibre,
+    cls:'logo-ml',
+    emoji:'🛒'
+  });
+
+  const webLink=makeSocialBarLogoBtn({
+    label:'Web',
+    url:a.website,
+    cls:'logo-web',
+    emoji:'🌐'
+  });
+
+  const fbLink=makeSocialBarLogoBtn({
+    label:'Facebook',
+    url:a.facebook,
+    cls:'logo-fb',
+    iconSlug:'facebook',
+    iconColor:'0866FF'
+  });
+
+  const igLink=makeSocialBarLogoBtn({
+    label:'Instagram',
+    url:a.instagram,
+    cls:'logo-ig',
+    iconSlug:'instagram',
+    iconColor:'E4405F'
+  });
+
+  const ttLink=makeSocialBarLogoBtn({
+    label:'TikTok',
+    url:a.tiktok,
+    cls:'logo-tt',
+    iconSlug:'tiktok',
+    iconColor:'FFFFFF'
+  });
+
+  const ytLink=makeSocialBarLogoBtn({
+    label:'YouTube',
+    url:a.youtube,
+    cls:'logo-yt',
+    iconSlug:'youtube',
+    iconColor:'FF0033'
+  });
+
+  [askLink, buyLink, mapLink, mlLink, webLink, fbLink, igLink, ttLink, ytLink]
+    .filter(Boolean)
+    .forEach(btn=>logosContainer.append(btn));
+
+  document.querySelectorAll('.social-widget').forEach(w=>w.remove());
+  const widget=document.createElement('details');
+  widget.className='social-widget';
+
+  const summary=document.createElement('summary');
+  summary.setAttribute('aria-label','Abrir o cerrar redes y contactos');
+  summary.title='Redes y contactos';
+  for(let i=0;i<3;i++){
+    const line=document.createElement('span'); line.className='menu-line'; summary.append(line);
+  }
+  const links=document.createElement('div');
+  links.className='social-widget-links';
+
+  const iconLink=(label,url,icon,color,mark,emoji)=>{
+    if(!url || url==='#') return;
+    const link=document.createElement('a');
+    link.href=url; link.target='_blank'; link.rel='noopener noreferrer';
+    link.title=label; link.setAttribute('aria-label',label);
+    if(icon){
+      const img=document.createElement('img');
+      img.src='https://cdn.simpleicons.org/'+icon+'/'+color;
+      img.alt=label; img.loading='lazy';
+      img.onerror=()=>{img.style.display='none';};
+      link.append(img);
+    }else{
+      const em=document.createElement('span');
+      em.className='social-emoji';
+      em.textContent=emoji||'🌐';
+      link.append(em);
+    }
+    if(mark){
+      const badge=document.createElement('span');
+      badge.className='mini-mark';
+      badge.textContent=mark;
+      link.append(badge);
+    }
+    links.append(link);
+  };
+
+  iconLink('WhatsApp consultas',waUrl(queryPhone,'Hola, quisiera consultar por: '+a.title),'whatsapp','25D366','?');
+  iconLink('WhatsApp compras',waUrl(buyPhone,'Hola, quiero comprar: '+a.title),'whatsapp','25D366','🛒');
+  iconLink('Facebook',a.facebook,'facebook','0866FF');
+  iconLink('Instagram',a.instagram,'instagram','E4405F');
+  iconLink('TikTok',a.tiktok,'tiktok','FFFFFF');
+  iconLink('YouTube',a.youtube,'youtube','FF0033');
+  iconLink('Google Maps',mapUrl,'googlemaps','4285F4');
+  iconLink('Mercado Libre',a.mercadolibre,'','','','🛒');
+  iconLink('Sitio Web',a.website,'','','','🌐');
+
+  if(links.children.length){
+    widget.append(summary,links);
+    document.body.append(widget);
+  }
+
+  return {askLink, buyLink, queryPhone, buyPhone};
+}
+
+function appendLocationAndDescription(info, a, isProd){
+  const descBlock=document.createElement('div');
+  descBlock.className='mp-block';
+  const dTitle=document.createElement('div');
+  dTitle.className='mp-block-title';
+  dTitle.textContent=isProd ? 'Descripción del producto' : 'Información';
+  const dText=document.createElement('p');
+  dText.className='mp-desc';
+  dText.textContent=a.description || 'Consultá por más información.';
+  descBlock.append(dTitle,dText);
   info.append(descBlock);
 
-  const locText = [a.locality, a.neighborhood, a.address].filter(Boolean).join(' · ');
-  if (locText) {
-    const locBlock = document.createElement('div');
-    locBlock.className = 'mp-block';
-    const locP = document.createElement('p');
-    locP.className = 'mp-loc-line';
-    locP.textContent = '📍 ' + locText;
+  const locationText=[a.locality, a.neighborhood, a.address].filter(Boolean).join(' · ');
+  if(locationText){
+    const locBlock=document.createElement('div');
+    locBlock.className='mp-block';
+    const locP=document.createElement('p');
+    locP.className='mp-loc-line';
+    locP.textContent='📍 '+locationText;
     locBlock.append(locP);
     info.append(locBlock);
   }
+}
 
-  const logosBar = document.createElement('div');
-  logosBar.className = 'mp-logos-bar';
-  const links = [
-    ['WhatsApp', waUrl(a.whatsapp, 'Hola, consulto por: ' + a.title)],
-    ['Instagram', a.instagram],
-    ['Facebook', a.facebook],
-    ['TikTok', a.tiktok],
-    ['YouTube', a.youtube],
-    ['Sitio Web', a.website]
-  ];
-  links.forEach(([label, url]) => {
-    if (!url || url === '#') return;
-    const btn = document.createElement('a');
-    btn.className = 'futuristic-logo-btn';
-    btn.href = url;
-    btn.target = '_blank';
-    btn.rel = 'noopener noreferrer';
-    btn.textContent = label;
-    logosBar.append(btn);
-  });
-  if (logosBar.children.length) info.append(logosBar);
+function openProductFullscreen(a){
+  const modal=$('#modal'), inner=$('#modalInner'), closeBtn=$('#closeModal');
+  modal.classList.add('fullscreen-product');
+  closeBtn.innerHTML='✕ Cerrar';
+  inner.replaceChildren();
+
+  const layout=document.createElement('div');
+  layout.className='mp-layout';
+
+  const media=buildImageSliderWithOverlay(a);
+
+  const info=document.createElement('div');
+  info.className='mp-info';
+
+  if(a.provider || a.locality){
+    const badge=document.createElement('div');
+    badge.className='mp-provider-badge';
+    badge.textContent=[a.provider || a.category, a.locality].filter(Boolean).join(' · ');
+    info.append(badge);
+  }
+
+  const stockInfo=getStockLabel(a);
+  const priceRow=document.createElement('div');
+  priceRow.className='mp-price-row';
+  const st=document.createElement('span');
+  st.className='mp-stock '+stockInfo.cls;
+  st.textContent=stockInfo.text;
+  priceRow.append(st);
+  if(a.price){
+    const pr=document.createElement('span');
+    pr.className='mp-price';
+    pr.textContent=a.price;
+    priceRow.append(pr);
+  }
+  info.append(priceRow);
+
+  const title=document.createElement('h2');
+  title.className='mp-title';
+  title.textContent=a.title;
+  info.append(title);
+
+  appendLocationAndDescription(info, a, true);
+
+  const logosBar=document.createElement('div');
+  logosBar.className='mp-logos-bar';
+  const waRefs=addCardButtonsAndSocialBar(logosBar,a);
+
+  let selectedColor='';
+  if(a.colors.length){
+    const colorBlock=document.createElement('div');
+    colorBlock.className='mp-block';
+    const cTitle=document.createElement('div');
+    cTitle.className='mp-block-title';
+    cTitle.textContent='Colores disponibles';
+    const cList=document.createElement('div');
+    cList.className='mp-colors';
+    a.colors.forEach((col,idx)=>{
+      const chip=document.createElement('button');
+      chip.type='button';
+      chip.className='mp-color-chip'+(idx===0?' selected':'');
+      if(idx===0) selectedColor=col;
+      const dot=document.createElement('span');
+      dot.className='mp-color-dot';
+      dot.style.background=getColorHex(col);
+      chip.append(dot, document.createTextNode(col));
+      chip.onclick=()=>{
+        selectedColor=col;
+        cList.querySelectorAll('.mp-color-chip').forEach(el=>el.classList.remove('selected'));
+        chip.classList.add('selected');
+        const extra=selectedColor ? ' (Color: '+selectedColor+')' : '';
+        if(waRefs.askLink) waRefs.askLink.href=waUrl(waRefs.queryPhone,'Hola, quisiera consultar por: '+a.title+extra);
+        if(waRefs.buyLink) waRefs.buyLink.href=waUrl(waRefs.buyPhone,'Hola, quiero comprar: '+a.title+extra);
+      };
+      cList.append(chip);
+    });
+    colorBlock.append(cTitle,cList);
+    info.append(colorBlock);
+  }
+
+  if(logosBar.children.length) info.append(logosBar);
 
   layout.append(media, info);
   inner.append(layout);
 
-  /* Slider pequeño de más productos del mismo negocio al abrir la propaganda */
   appendRelatedProducts(a, inner);
 
-  modal.querySelector('.modal-box').scrollTop = 0;
+  modal.querySelector('.modal-box').scrollTop=0;
   modal.classList.add('show');
-  modal.setAttribute('aria-hidden', 'false');
-  document.body.style.overflow = 'hidden';
+  modal.setAttribute('aria-hidden','false');
+  document.body.style.overflow='hidden';
 }
 
-function closeAd() {
-  const modal = $('#modal');
-  modal.classList.remove('show', 'fullscreen-product');
-  modal.setAttribute('aria-hidden', 'true');
-  document.body.style.overflow = '';
+function openAd(a){
+  if(isProduct(a)){
+    openProductFullscreen(a);
+    return;
+  }
+  const modal=$('#modal'), inner=$('#modalInner'), closeBtn=$('#closeModal');
+  modal.classList.add('fullscreen-product');
+  closeBtn.innerHTML='✕ Cerrar';
+  inner.replaceChildren();
+
+  const layout=document.createElement('div'); layout.className='mp-layout';
+  const media=buildImageSliderWithOverlay(a);
+
+  const info=document.createElement('div'); info.className='mp-info';
+  const badge=document.createElement('div'); badge.className='mp-provider-badge';
+  badge.textContent=[a.provider || a.category, a.locality].filter(Boolean).join(' · '); info.append(badge);
+
+  const stockInfo=getStockLabel(a);
+  const priceRow=document.createElement('div');
+  priceRow.className='mp-price-row';
+  const st=document.createElement('span');
+  st.className='mp-stock '+stockInfo.cls;
+  st.textContent=stockInfo.text;
+  priceRow.append(st);
+  if(a.price){
+    const pr=document.createElement('span');
+    pr.className='mp-price';
+    pr.textContent=a.price;
+    priceRow.append(pr);
+  }
+  info.append(priceRow);
+
+  const title=document.createElement('h2'); title.className='mp-title'; title.textContent=a.title; info.append(title);
+
+  appendLocationAndDescription(info, a, false);
+
+  const logosBar=document.createElement('div'); logosBar.className='mp-logos-bar';
+  addCardButtonsAndSocialBar(logosBar,a);
+  if(logosBar.children.length) info.append(logosBar);
+
+  layout.append(media,info); inner.append(layout);
+  appendRelatedProducts(a,inner);
+  modal.querySelector('.modal-box').scrollTop=0;
+  modal.classList.add('show'); modal.setAttribute('aria-hidden','false'); document.body.style.overflow='hidden';
 }
 
-$('#closeModal').onclick = closeAd;
-$('#modal').addEventListener('click', (e) => { if (e.target === $('#modal')) closeAd(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAd(); });
-
-function isProduct(a) {
-  const t = (a.type || '').toLowerCase();
-  const c = (a.category || '').toLowerCase();
-  if (/servicio|trabajo|oficio/.test(t)) return false;
-  if (/producto|articulo|venta/.test(t)) return true;
-  return /ropa|indumentaria|calzado|celular|tecnolog|hogar|libreria|ferreteria|farmacia|supermercado|panaderia/.test(c);
+function closeAd(){
+  const modal=$('#modal'), closeBtn=$('#closeModal');
+  modal.classList.remove('show','fullscreen-product');
+  closeBtn.innerHTML='✕ Cerrar';
+  if(closeBtn.parentElement!==modal) modal.prepend(closeBtn);
+  modal.setAttribute('aria-hidden','true');
+  document.body.style.overflow='';
+  document.querySelectorAll('.social-widget').forEach(w=>w.remove());
 }
 
-function makeProductCard(a) {
-  const el = document.createElement('article');
-  el.className = 'product-card';
-  el.tabIndex = 0;
-  const frame = document.createElement('div');
-  frame.className = 'product-image';
-  const im = document.createElement('img');
-  im.src = a.image || fallback;
-  im.alt = a.title;
-  im.loading = 'lazy';
-  im.onerror = () => { im.onerror = null; im.src = fallback; };
+$('#closeModal').onclick=closeAd;
+$('#modal').addEventListener('click',e=>{if(e.target===$('#modal'))closeAd()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAd()});
+
+function isProduct(a){
+  const type=(a.type||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  const category=(a.category||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  if(/servicio|trabajo|oficio|profesional/.test(type+' '+category)) return false;
+  if(/producto|product|articulo|venta/.test(type)) return true;
+  return /ropa|indumentaria|calzado|zapat|celular|telefono|telefonia|movil|tecnolog|electron|comput|informat|accesorio|mueble|hogar|deporte|libreria|juguete|belleza|perfumer|repuesto|insumo|carniceria|ferreteria|farmacia|verduleria|supermercado|mayorista|bicicleteria|inflable|panaderia|vivero/.test(category);
+}
+
+function buildStoreMiniSlider(a){
+  const related=getStoreMatches(a);
+  if(!related.length) return null;
+
+  const mini=document.createElement('div');
+  mini.className='product-related-mini';
+  mini.addEventListener('click',e=>e.stopPropagation());
+  mini.addEventListener('keydown',e=>e.stopPropagation());
+
+  const miniHead=document.createElement('div');
+  miniHead.className='product-related-mini-head';
+  const miniTitle=document.createElement('span');
+  miniTitle.textContent='Más de este negocio';
+  const miniNav=document.createElement('div');
+  miniNav.className='product-related-mini-nav';
+  const miniPrev=document.createElement('button');
+  const miniNext=document.createElement('button');
+  miniPrev.type=miniNext.type='button';
+  miniPrev.textContent='‹'; miniNext.textContent='›';
+  miniHead.append(miniTitle,miniNav);
+  miniNav.append(miniPrev,miniNext);
+
+  const miniRail=document.createElement('div');
+  miniRail.className='product-related-mini-rail';
+  miniPrev.onclick=()=>miniRail.scrollBy({left:-150,behavior:'smooth'});
+  miniNext.onclick=()=>miniRail.scrollBy({left:150,behavior:'smooth'});
+
+  related.forEach(item=>{
+    const miniItem=document.createElement('div');
+    miniItem.className='product-related-mini-item';
+    miniItem.tabIndex=0;
+    const miniImg=document.createElement('img');
+    miniImg.src=item.image||fallback; miniImg.alt=item.title||'';
+    miniImg.loading='lazy'; miniImg.onerror=()=>{miniImg.onerror=null;miniImg.src=fallback;};
+    const miniName=document.createElement('span');
+    miniName.textContent=item.title||'Producto';
+    miniItem.append(miniImg,miniName);
+    miniItem.onclick=()=>openAd(item);
+    miniItem.onkeydown=e=>{
+      if(e.key==='Enter'||e.key===' '){
+        e.preventDefault();e.stopPropagation();openAd(item);
+      }
+    };
+    miniRail.append(miniItem);
+  });
+
+  mini.append(miniHead,miniRail);
+  return mini;
+}
+
+function makeProductCard(a, includeStoreSlider=true){
+  const el=document.createElement('article'); el.className='product-card'; el.tabIndex=0;
+  const frame=document.createElement('div'); frame.className='product-image';
+  const im=document.createElement('img'); im.src=a.image||fallback; im.alt=a.title;
+  im.loading='lazy'; im.decoding='async'; im.onerror=()=>{im.onerror=null;im.src=fallback;};
   frame.append(im);
 
-  const body = document.createElement('div');
-  body.className = 'product-body';
-  const tag = document.createElement('span');
-  tag.className = 'tag';
-  tag.textContent = a.category;
-  const h = document.createElement('h3');
-  h.textContent = a.title;
-  const d = document.createElement('p');
-  d.textContent = a.description;
-  body.append(tag, h, d);
-  if (a.price) {
-    const pr = document.createElement('div');
-    pr.className = 'product-price-mini';
-    pr.textContent = a.price;
+  const body=document.createElement('div'); body.className='product-body';
+  const tag=document.createElement('span'); tag.className='tag'; tag.textContent=a.category;
+  const h=document.createElement('h3'); h.textContent=a.title;
+  const d=document.createElement('p'); d.textContent=a.description;
+  body.append(tag,h,d);
+
+  if(a.price){
+    const pr=document.createElement('div'); pr.className='product-price-mini'; pr.textContent=a.price;
     body.append(pr);
   }
-  const more = document.createElement('span');
-  more.className = 'product-more';
-  more.textContent = 'Ver detalle →';
+
+  const more=document.createElement('span'); more.className='product-more'; more.textContent='Ver detalle →';
   body.append(more);
-  el.append(frame, body);
-  el.onclick = () => openAd(a);
-  el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAd(a); } };
+  el.append(frame,body);
+
+  if(includeStoreSlider){
+    const mini=buildStoreMiniSlider(a);
+    if(mini) el.append(mini);
+  }
+
+  el.onclick=()=>openAd(a);
+  el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openAd(a)}};
   return el;
 }
 
-let productsExpanded = false;
-function renderProducts(items) {
-  const list = items.filter(isProduct);
-  const section = $('#productsSection'), rail = $('#productsRail'), grid = $('#productsGrid');
-  $('#productsCount').textContent = list.length + ' productos';
-  rail.replaceChildren();
-  grid.replaceChildren();
-  if (!list.length) {
-    section.style.display = 'none';
-    return;
-  }
-  section.style.display = '';
-  list.forEach((a) => {
-    rail.append(makeProductCard(a));
-    grid.append(makeProductCard(a));
-  });
-  grid.hidden = !productsExpanded;
-  rail.hidden = productsExpanded;
-  $('#productsExpand').textContent = productsExpanded ? 'Mostrar slider' : 'Ver más productos';
+let productsExpanded=false;
+let currentProductsList=[];
+let renderedProductsCount=0;
+const PRODUCTS_BATCH=6;
+
+function appendNextProductsBatch(){
+  const rail=$('#productsRail');
+  if(renderedProductsCount >= currentProductsList.length) return;
+  const nextSlice=currentProductsList.slice(renderedProductsCount, renderedProductsCount + PRODUCTS_BATCH);
+  nextSlice.forEach(a=>rail.append(makeProductCard(a)));
+  renderedProductsCount += nextSlice.length;
 }
 
-$('#productsPrev').onclick = () => $('#productsRail').scrollBy({ left: -450, behavior: 'smooth' });
-$('#productsNext').onclick = () => $('#productsRail').scrollBy({ left: 450, behavior: 'smooth' });
-$('#productsExpand').onclick = () => {
-  productsExpanded = !productsExpanded;
+function renderProducts(items){
+  currentProductsList=items.filter(isProduct);
+  renderedProductsCount=0;
+  const section=$('#productsSection'), rail=$('#productsRail'), grid=$('#productsGrid');
+  $('#productsCount').textContent=currentProductsList.length+' productos';
+  rail.replaceChildren(); grid.replaceChildren();
+  if(!currentProductsList.length){
+    section.style.display='none'; productsExpanded=false;
+    $('#productsExpand').textContent='Ver más productos'; grid.hidden=true;
+    return;
+  }
+  section.style.display='';
+  if(productsExpanded){
+    currentProductsList.forEach(a=>grid.append(makeProductCard(a)));
+    grid.hidden=false; rail.hidden=true;
+    $('#productsExpand').textContent='Mostrar slider';
+  }else{
+    grid.hidden=true; rail.hidden=false;
+    appendNextProductsBatch();
+    $('#productsExpand').textContent='Ver más productos';
+  }
+}
+
+$('#productsRail').addEventListener('scroll',()=>{
+  const rail=$('#productsRail');
+  if(rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 260){
+    appendNextProductsBatch();
+  }
+},{passive:true});
+
+$('#productsPrev').onclick=()=>$('#productsRail').scrollBy({left:-480,behavior:'smooth'});
+$('#productsNext').onclick=()=>{
+  appendNextProductsBatch();
+  $('#productsRail').scrollBy({left:480,behavior:'smooth'});
+};
+$('#productsExpand').onclick=()=>{
+  productsExpanded=!productsExpanded;
   update();
+  if(productsExpanded) $('#productsGrid').scrollIntoView({behavior:'smooth',block:'nearest'});
 };
 
-function makeCategorySlide(a) {
-  const el = document.createElement('article');
-  el.className = 'category-slide';
-  if (a.image) {
-    const im = document.createElement('img');
-    im.src = a.image;
-    im.alt = a.title;
-    im.loading = 'lazy';
-    im.onerror = () => im.remove();
-    el.append(im);
+function startInfiniteLoop(rail,speed=.55){
+  const originals=[...rail.children];
+  if(originals.length<2)return;
+  const copies=originals.map(el=>{
+    const clone=el.cloneNode(true);
+    clone.onclick=el.onclick;
+    clone.onkeydown=el.onkeydown;
+    const cs=getComputedStyle(el);
+    clone.style.flex=cs.flex;
+    clone.style.height=cs.height;
+    clone.style.marginTop=cs.marginTop;
+    const img=clone.querySelector('img');
+    const oldImg=el.querySelector('img');
+    if(img&&oldImg)img.style.height=getComputedStyle(oldImg).height;
+    return clone;
+  });
+  let baseWidth=rail.scrollWidth;
+  copies.forEach(el=>rail.append(el));
+  while(rail.scrollWidth<rail.clientWidth+baseWidth){
+    copies.forEach(el=>{
+      const c=el.cloneNode(true);
+      c.onclick=el.onclick;
+      c.onkeydown=el.onkeydown;
+      rail.append(c);
+    });
   }
-  const copy = document.createElement('div');
-  copy.className = 'category-slide-copy';
-  const tag = document.createElement('span');
-  tag.className = 'tag';
-  tag.textContent = a.category;
-  const h = document.createElement('h3');
-  h.textContent = a.title;
-  const d = document.createElement('p');
-  d.textContent = a.description;
-  copy.append(tag, h, d);
-  el.append(copy);
-  el.onclick = () => openAd(a);
+  rail.style.scrollBehavior='auto';
+  let paused=false,last=0,raf=0,touchTimer;
+  const pause=()=>{paused=true;clearTimeout(touchTimer)};
+  const resume=()=>{clearTimeout(touchTimer);touchTimer=setTimeout(()=>paused=false,900)};
+  rail.addEventListener('mouseenter',pause);rail.addEventListener('mouseleave',()=>paused=false);
+  rail.addEventListener('focusin',pause);rail.addEventListener('focusout',()=>paused=false);
+  rail.addEventListener('pointerdown',pause);rail.addEventListener('pointerup',resume);rail.addEventListener('pointercancel',resume);
+  rail.addEventListener('touchstart',pause,{passive:true});rail.addEventListener('touchend',resume,{passive:true});
+
+  function tick(t){
+    raf=0;
+    if(!rail.isConnected)return;
+    if(!baseWidth && originals.length){
+      baseWidth=originals.reduce((sum,el)=>sum+el.getBoundingClientRect().width+14,0);
+    }
+    if(!paused && t-last>20 && baseWidth>0){
+      rail.scrollLeft+=speed;
+      if(rail.scrollLeft>=baseWidth)rail.scrollLeft-=baseWidth;
+      last=t;
+    }
+    raf=requestAnimationFrame(tick);
+  }
+  raf=requestAnimationFrame(tick);
+}
+
+function makeCategorySlide(a){
+  const el=document.createElement('article');el.className='category-slide';el.tabIndex=0;
+  if(a.image){const im=document.createElement('img');im.src=a.image;im.alt=a.title;im.loading='lazy';im.decoding='async';im.onerror=()=>im.remove();el.append(im);}
+  const copy=document.createElement('div');copy.className='category-slide-copy';
+  const tag=document.createElement('span');tag.className='tag';tag.textContent=a.category;
+  const h=document.createElement('h3');h.textContent=a.title;
+  const d=document.createElement('p');d.textContent=a.description;
+  copy.append(tag,h,d);el.append(copy);
+  const mini=buildStoreMiniSlider(a);
+  if(mini) el.append(mini);
+  el.onclick=()=>openAd(a);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openAd(a)}};
   return el;
 }
 
-function render(items) {
-  renderProducts(items);
-  const root = $('#content');
-  root.replaceChildren();
-  if (!items.length) {
-    root.innerHTML = '<div class="empty">No encontramos propagandas con esa búsqueda.</div>';
+function createLazySection(name, items, root, hydrateImmediately=false){
+  if(!items.length) return;
+  const sec=document.createElement('section');
+  sec.className='section';
+  sec.dataset.hydrated='false';
+
+  const head=document.createElement('div');
+  head.className='head';
+  const h=document.createElement('h2');
+  h.textContent=name;
+  const count=document.createElement('small');
+  count.textContent=items.length+' anuncios';
+  const nav=document.createElement('div');
+  nav.className='nav';
+  const prev=document.createElement('button'), next=document.createElement('button');
+  prev.textContent='‹'; next.textContent='›';
+  nav.append(prev,next);
+  head.append(h,count,nav);
+
+  const placeholder=document.createElement('div');
+  placeholder.className='lazy-section-placeholder';
+  placeholder.textContent='Cargando slider de '+name+' al desplazarte...';
+
+  sec.append(head, placeholder);
+  root.append(sec);
+
+  const hydrate=()=>{
+    if(sec.dataset.hydrated==='true') return;
+    sec.dataset.hydrated='true';
+
+    const rail=document.createElement('div');
+    rail.className='category-rail';
+    let renderedInRail=0;
+    const SLIDE_BATCH=4;
+
+    const appendMoreSlides=()=>{
+      if(renderedInRail >= items.length) return;
+      const chunk=items.slice(renderedInRail, renderedInRail + SLIDE_BATCH);
+      chunk.forEach(a=>rail.append(makeCategorySlide(a)));
+      renderedInRail += chunk.length;
+    };
+
+    appendMoreSlides();
+
+    rail.addEventListener('scroll',()=>{
+      if(rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 280){
+        appendMoreSlides();
+      }
+    },{passive:true});
+
+    prev.onclick=()=>rail.scrollBy({left:-420,behavior:'smooth'});
+    next.onclick=()=>{
+      appendMoreSlides();
+      rail.scrollBy({left:420,behavior:'smooth'});
+    };
+
+    placeholder.replaceWith(rail);
+
+    if(sectionObserver) sectionObserver.unobserve(sec);
+  };
+
+  sec._hydrate=hydrate;
+
+  if(hydrateImmediately){
+    hydrate();
+  }else if(sectionObserver){
+    sectionObserver.observe(sec);
+  }else{
+    hydrate();
+  }
+}
+
+function setupSectionObserver(){
+  if(sectionObserver) sectionObserver.disconnect();
+  if(!('IntersectionObserver' in window)){
+    sectionObserver=null;
     return;
   }
-  const cats = [...new Set(items.map((a) => a.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
-  cats.forEach((cat) => {
-    const list = items.filter((a) => a.category === cat);
-    const sec = document.createElement('section');
-    sec.className = 'section';
-    const head = document.createElement('div');
-    head.className = 'head';
-    const h = document.createElement('h2');
-    h.textContent = cat;
-    const count = document.createElement('small');
-    count.textContent = list.length + ' anuncios';
-    const nav = document.createElement('div');
-    nav.className = 'nav';
-    const prev = document.createElement('button'), next = document.createElement('button');
-    prev.textContent = '‹'; next.textContent = '›';
-    nav.append(prev, next);
-    head.append(h, count, nav);
-
-    const rail = document.createElement('div');
-    rail.className = 'category-rail';
-    list.forEach((a) => rail.append(makeCategorySlide(a)));
-    prev.onclick = () => rail.scrollBy({ left: -400, behavior: 'smooth' });
-    next.onclick = () => rail.scrollBy({ left: 400, behavior: 'smooth' });
-
-    sec.append(head, rail);
-    root.append(sec);
-  });
+  sectionObserver=new IntersectionObserver((entries)=>{
+    entries.forEach(entry=>{
+      if(entry.isIntersecting && typeof entry.target._hydrate==='function'){
+        entry.target._hydrate();
+      }
+    });
+  },{ rootMargin: '160px 0px', threshold: 0.01 });
 }
 
-function update() {
-  const q = $('#q').value.toLowerCase().trim();
-  const c = $('#cat').value;
-  render(ads.filter((a) =>
-    (!c || a.category === c) &&
-    (!activeLocation || [a.locality, a.neighborhood].some((v) => v.toLowerCase() === activeLocation.toLowerCase())) &&
-    (!q || [a.title, a.category, a.keywords, a.description, a.locality, a.neighborhood, a.address, a.provider].join(' ').toLowerCase().includes(q))
-  ));
-}
+function render(items){
+  const q=$('#q').value.trim(), c=$('#cat').value;
+  const hasFilter=Boolean(q || c || activeLocation);
 
-function buildLocations() {
-  const root = $('#localities'), term = ($('#locQ')?.value || '').trim().toLowerCase();
-  const pairs = [...new Set(ads.map((a) => {
-    const loc = (a.locality || '').trim(), bar = (a.neighborhood || '').trim();
-    return loc && bar ? loc + ' · ' + bar : (loc || bar);
-  }).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const visibleItems=hasFilter ? items : items.filter(a=>a.showAtStart);
+
+  renderProducts(visibleItems);
+
+  const root=$('#content');
   root.replaceChildren();
-  const matches = pairs.filter((x) => x.toLowerCase().includes(term));
-  const expanded = $('#toggleLocalities').dataset.expanded === 'true';
-  root.hidden = !(term.length > 0 || expanded);
+  setupSectionObserver();
 
-  const all = document.createElement('button');
-  all.textContent = 'Todas';
-  all.className = !activeLocation ? 'active' : '';
-  all.onclick = () => { activeLocation = ''; buildLocations(); update(); };
+  if(!visibleItems.length){
+    const e=document.createElement('div');
+    e.className='empty';
+    e.textContent='No encontramos propagandas con esa búsqueda.';
+    root.append(e);
+    return;
+  }
+
+  if(hasFilter){
+    createLazySection('Resultados', visibleItems, root, true);
+    return;
+  }
+
+  const cats=[...new Set(visibleItems.map(a=>a.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  const groups=[];
+  cats.forEach(cat=>{
+    groups.push({ name: cat, list: visibleItems.filter(a=>a.category===cat) });
+  });
+  const rec=visibleItems.filter(a=>a.recommended);
+  if(rec.length) groups.push({ name: 'Productos recomendados', list: rec });
+
+  const initialBatch=1;
+  groups.slice(0, initialBatch).forEach(g=>{
+    createLazySection(g.name, g.list, root, true);
+  });
+
+  if(groups.length > initialBatch){
+    const remainingContainer=document.createElement('div');
+    remainingContainer.id='remainingSections';
+    root.append(remainingContainer);
+
+    groups.slice(initialBatch).forEach(g=>{
+      createLazySection(g.name, g.list, remainingContainer, false);
+    });
+
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='load-more-sections-btn';
+    btn.textContent='Cargar todos los rubros restantes ('+(groups.length - initialBatch)+')';
+    btn.onclick=()=>{
+      remainingContainer.querySelectorAll('.section').forEach(sec=>{
+        if(typeof sec._hydrate==='function') sec._hydrate();
+      });
+      btn.remove();
+    };
+    root.append(btn);
+  }
+}
+
+function update(){
+  let q=$('#q').value.toLowerCase().trim(),c=$('#cat').value;
+  render(ads.filter(a=>(!c||a.category===c)&&(!activeLocation||[a.locality,a.neighborhood].some(v=>v.toLowerCase()===activeLocation.toLowerCase()))&&(!q||[a.title,a.category,a.keywords,a.description,a.locality,a.neighborhood,a.address,a.provider].join(' ').toLowerCase().includes(q))));
+}
+
+function buildLocations(){
+  const root=$('#localities'), term=($('#locQ')?.value||'').trim().toLowerCase();
+  const pairs=[...new Set(ads.map(a=>{
+    const locality=(a.locality||'').trim(), neighborhood=(a.neighborhood||'').trim();
+    return locality&&neighborhood ? locality+' · '+neighborhood : (locality||neighborhood);
+  }).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  root.replaceChildren();
+  const matches=pairs.filter(x=>x.toLowerCase().includes(term));
+  const searching=term.length>0;
+  const expanded=$('#toggleLocalities').dataset.expanded==='true';
+  root.hidden=!(searching||expanded);
+  const all=document.createElement('button'); all.textContent='Todas'; all.className=!activeLocation?'active':'';
+  all.onclick=()=>{
+    activeLocation='';$('#locQ').value='';
+    $('#toggleLocalities').dataset.expanded='false';
+    $('#toggleLocalities').textContent='＋ Ver localidades y barrios';
+    $('#toggleLocalities').setAttribute('aria-expanded','false');
+    buildLocations();update();
+  };
   root.append(all);
-
-  matches.forEach((label) => {
-    const b = document.createElement('button');
-    b.textContent = label;
-    const part = label.split(' · ')[1] || label;
-    b.className = activeLocation === part ? 'active' : '';
-    b.onclick = () => {
-      activeLocation = activeLocation === part ? '' : part;
-      buildLocations();
-      update();
+  matches.forEach(label=>{
+    const b=document.createElement('button'); b.textContent=label;
+    b.className=activeLocation===label?'active':'';
+    b.onclick=()=>{
+      activeLocation=activeLocation===label?'':label;
+      if(activeLocation){const parts=label.split(' · ');activeLocation=parts[1]||parts[0];}
+      buildLocations();update();
     };
     root.append(b);
   });
+  if(!matches.length){
+    const e=document.createElement('span');e.className='empty';e.textContent='No se encontraron localidades o barrios.';root.append(e);
+  }
+  if(searching){
+    $('#toggleLocalities').textContent='⌄ Resultados de localidades';
+    $('#toggleLocalities').setAttribute('aria-expanded','true');
+  }else{
+    $('#toggleLocalities').textContent=expanded?'− Ocultar localidades y barrios':'＋ Ver localidades y barrios';
+    $('#toggleLocalities').setAttribute('aria-expanded',String(expanded));
+  }
 }
 
-$('#toggleLocalities').onclick = () => {
-  const expanded = $('#toggleLocalities').dataset.expanded === 'true';
-  $('#toggleLocalities').dataset.expanded = String(!expanded);
+$('#toggleLocalities').onclick=()=>{
+  const expanded=$('#toggleLocalities').dataset.expanded==='true';
+  $('#toggleLocalities').dataset.expanded=String(!expanded);
   buildLocations();
 };
 
-function buildHero() {
-  const root = $('#hero');
-  root.replaceChildren();
-  const featured = ads.filter((a) => a.featured && a.showAtStart);
-  if (!featured.length) {
-    root.innerHTML = '<div class="empty">Todavía no hay banners destacados.</div>';
-    return;
-  }
-  featured.forEach((a) => {
-    const el = document.createElement('article');
-    el.className = 'hero-card';
-    if (a.image) {
-      const im = document.createElement('img');
-      im.src = a.image;
-      im.alt = a.title;
-      im.onerror = () => im.src = fallback;
-      el.append(im);
-    }
-    const copy = document.createElement('div');
-    copy.className = 'hero-copy';
-    copy.innerHTML = '<div class="eyebrow">Destacado</div><h2>' + a.title + '</h2><p>' + a.description + '</p>';
-    el.append(copy);
-    el.onclick = () => openAd(a);
-    root.append(el);
+function buildHero(){
+  let root=$('#hero');root.replaceChildren();
+  let featured=ads.filter(a=>a.featured && a.showAtStart);
+  if(!featured.length){root.innerHTML='<div class="empty">Todavía no hay banners destacados.</div>';return}
+  featured.forEach(a=>{
+    let el=document.createElement('article');el.className='hero-card';
+    if(a.image){let im=document.createElement('img');im.src=a.image;im.alt=a.title;im.onerror=()=>im.src=fallback;el.append(im)}
+    let copy=document.createElement('div');copy.className='hero-copy';
+    let tag=document.createElement('div');tag.className='eyebrow';tag.textContent='Destacado';
+    let h=document.createElement('h2');h.textContent=a.title;
+    let d=document.createElement('p');d.textContent=a.description;
+    copy.append(tag,h,d);el.append(copy);el.onclick=()=>openAd(a);root.append(el);
   });
+  startInfiniteLoop(root,.55);
 }
 
-$('#heroPrev').onclick = () => $('#hero').scrollBy({ left: -500, behavior: 'smooth' });
-$('#heroNext').onclick = () => $('#hero').scrollBy({ left: 500, behavior: 'smooth' });
+$('#heroPrev').onclick=()=>$('#hero').scrollBy({left:-500,behavior:'smooth'});
+$('#heroNext').onclick=()=>$('#hero').scrollBy({left:500,behavior:'smooth'});
 
-async function init() {
-  try {
-    const res = await fetch(SOURCE, { cache: 'no-store' });
-    if (!res.ok) throw new Error('Error al leer propagandas.html');
-    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
-    ads = parse(doc);
-    [...new Set(ads.map((a) => a.category))].sort((a, b) => a.localeCompare(b, 'es')).forEach((c) => {
-      const o = document.createElement('option');
-      o.value = c;
-      o.textContent = c;
-      $('#cat').append(o);
+async function init(){
+  try{
+    let response;
+    try{response=await fetch(SOURCE,{cache:'no-store'});if(!response.ok)throw Error('No se pudo leer la URL publicada');}
+    catch(firstError){response=await fetch('propagandas.html',{cache:'no-store'});if(!response.ok)throw firstError;}
+    let doc=new DOMParser().parseFromString(await response.text(),'text/html');
+    ads=parse(doc);
+    [...new Set(ads.map(a=>a.category))].sort((a,b)=>a.localeCompare(b,'es')).forEach(c=>{
+      let o=document.createElement('option');o.value=c;o.textContent=c;$('#cat').append(o);
     });
-    buildHero();
-    buildLocations();
-    render(ads);
-  } catch (_) {
-    $('#content').innerHTML = '<div class="empty">No se pudo cargar propagandas.html. Verificá que exista en la misma carpeta y tenga elementos con clase .ad-item.</div>';
-    $('#productsSection').style.display = 'none';
+    buildHero();buildLocations();render(ads);
+  }catch(e){
+    $('#content').innerHTML='<div class="empty">No se pudo cargar propagandas.html. Verificá que esté publicado en https://galvezoscar.github.io/go/propagandas.html y que los anuncios tengan la clase ad-item.</div>';
+    $('#productsSection').style.display='none';
   }
 }
 
-$('#q').addEventListener('input', update);
-$('#cat').addEventListener('change', update);
-$('#locQ').addEventListener('input', buildLocations);
+$('#q').addEventListener('input',update);
+$('#cat').addEventListener('change',update);
+$('#locQ').addEventListener('input',()=>{buildLocations();});
 init();
 </script>
+
 </body>
 </html>
